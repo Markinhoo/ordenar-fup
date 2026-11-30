@@ -41,7 +41,7 @@ export default function LoginPanel({ onLogin }) {
   }
 
   return <main className="auth-panel"><div className="auth-card login-card">
-    <div className="login-logo"><img src="/nomina-seed.png" alt="Revisión de Nómina SEED, Gobierno del Estado de Durango" /></div>
+    <div className="login-logo"><img src="/ordenamiento-datos-seed.png" alt="Ordenamiento de Datos SEED, Gobierno del Estado de Durango" /></div>
     {recovery && <><h1>Recuperar acceso</h1><p className="login-description">Responde tu pregunta de respaldo para crear una contraseña nueva.</p></>}
     {invite && !recovery && <p className="login-invite">Entra con la cuenta que la encargada creó para ti.</p>}
     {!recovery ? <><form className="login-form" onSubmit={signIn}>

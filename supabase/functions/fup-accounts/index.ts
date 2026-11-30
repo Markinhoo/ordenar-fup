@@ -9,6 +9,7 @@ const securityQuestions = new Set([
   '¿Cuál es el nombre de tu mascota?',
   '¿Cuál es el nombre de tu primera escuela?',
 ]);
+const userAreas = new Set(['Nómina', 'Trámites', 'Niveles', 'Auditoría', 'Validación']);
 const encoder = new TextEncoder();
 
 function reply(data, status = 200, origin = '') {
@@ -48,13 +49,13 @@ async function isAdmin(user) {
 }
 
 async function accountByUser(userId) {
-  const rows = await supabase(`/rest/v1/v3_accounts?user_id=eq.${encodeURIComponent(userId)}&select=user_id,email,username,name,role,recovery_question`,
+  const rows = await supabase(`/rest/v1/v3_accounts?user_id=eq.${encodeURIComponent(userId)}&select=user_id,email,username,name,role,area,recovery_question`,
     'GET', undefined, secretKey, 'fup-sep');
   return rows?.[0] || null;
 }
 
 async function accountByUsername(username) {
-  const rows = await supabase(`/rest/v1/v3_accounts?username=eq.${encodeURIComponent(username)}&select=user_id,email,username,name,role,recovery_question`,
+  const rows = await supabase(`/rest/v1/v3_accounts?username=eq.${encodeURIComponent(username)}&select=user_id,email,username,name,role,area,recovery_question`,
     'GET', undefined, secretKey, 'fup-sep');
   return rows?.[0] || null;
 }
@@ -176,7 +177,7 @@ Deno.serve(async (request) => {
     if (input.action === 'profile') {
       const account = await accountByUser(user.id);
       if (!account) return reply({ error: 'La encargada debe crear tu cuenta' }, 403, origin);
-      return reply({ id: account.user_id, username: account.username, name: account.name, role: account.role,
+      return reply({ id: account.user_id, username: account.username, name: account.name, role: account.role, area: account.area,
         question: account.recovery_question || '', recoverySet: !!account.recovery_question,
         isAdmin: admin }, 200, origin);
     }
@@ -218,16 +219,18 @@ Deno.serve(async (request) => {
     if (!admin) return reply({ error: 'Solo la cuenta administradora puede gestionar usuarios' }, 403, origin);
 
     if (input.action === 'list-users') {
-      const rows = await supabase('/rest/v1/v3_accounts?select=user_id,username,name,role,recovery_question,created_at&order=created_at.asc',
+      const rows = await supabase('/rest/v1/v3_accounts?select=user_id,username,name,role,area,recovery_question,created_at&order=created_at.asc',
         'GET', undefined, secretKey, 'fup-sep');
       return reply({ users: rows.map((row) => ({ id: row.user_id, username: row.username,
-        name: row.name, role: row.role, recoverySet: !!row.recovery_question })) }, 200, origin);
+        name: row.name, role: row.role, area: row.area, recoverySet: !!row.recovery_question })) }, 200, origin);
     }
 
     if (input.action === 'create-user') {
       const username = cleanUsername(input.username);
       const name = String(input.name || input.username || username).trim();
       const role = String(input.role || 'operador');
+      const area = String(input.area || 'Nómina');
+      if (!userAreas.has(area)) return reply({ error: 'Selecciona un área válida.' }, 400, origin);
       const question = String(input.question || '').trim();
       const answer = normalizedAnswer(input.answer);
       if (!validUsername(username)) return reply({ error: 'El usuario debe tener 3 a 80 caracteres: letras, números, espacios, punto, guion o guion bajo.' }, 400, origin);
@@ -242,13 +245,13 @@ Deno.serve(async (request) => {
       const created = await supabase('/auth/v1/admin/users', 'POST',
         { email, password: input.password, email_confirm: true, user_metadata: { name, username } });
       try { await supabase('/rest/v1/v3_accounts', 'POST',
-        { user_id: created.id, email, username, name, role, recovery_question: question,
+        { user_id: created.id, email, username, name, role, area, recovery_question: question,
           recovery_salt: salt, recovery_hash: await answerHash(answer, salt) }, secretKey, 'fup-sep'); }
       catch (error) {
         await supabase(`/auth/v1/admin/users/${created.id}`, 'DELETE').catch(() => {});
         throw error;
       }
-      return reply({ username, name, role }, 200, origin);
+      return reply({ username, name, role, area }, 200, origin);
     }
 
     if (input.action === 'set-role') {
@@ -265,12 +268,14 @@ Deno.serve(async (request) => {
       const target = await accountByUser(String(input.userId || ''));
       const username = cleanUsername(input.username);
       const name = String(input.name || '').trim();
+      const area = input.area === undefined ? target?.area : String(input.area);
+      if (!userAreas.has(area)) return reply({ error: 'Selecciona un área válida.' }, 400, origin);
       if (!target || !validUsername(username) || name.length < 2 || name.length > 80)
         return reply({ error: 'Usuario o nombre inválido' }, 400, origin);
       const taken = await accountByUsername(username);
       if (taken && taken.user_id !== target.user_id) return reply({ error: 'Ese nombre de usuario ya existe' }, 409, origin);
       await supabase(`/rest/v1/v3_accounts?user_id=eq.${encodeURIComponent(target.user_id)}`, 'PATCH',
-        { username, name }, secretKey, 'fup-sep');
+        { username, name, area }, secretKey, 'fup-sep');
       return reply({ ok: true }, 200, origin);
     }
 
