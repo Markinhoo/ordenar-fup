@@ -40,3 +40,7 @@ export function prepareReports(reports) {
 export function combineRejections(reports) {
   return reports.filter(r=>r.included).flatMap(r=>r.records).sort((a,b)=>a[3].localeCompare(b[3],'es',{numeric:true}) || a[0].localeCompare(b[0],'es'));
 }
+
+export function rejectionAmount(rows) {
+  return rows.reduce((cents, row) => cents + Math.round(row[4] * 100), 0) / 100;
+}

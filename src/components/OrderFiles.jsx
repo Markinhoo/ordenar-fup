@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { unzipSync } from 'fflate';
-import { combineRejections, decodeReport, parseRejections, prepareReports, rejectionColumns } from '../lib/rejections';
+import { combineRejections, decodeReport, parseRejections, prepareReports, rejectionAmount, rejectionColumns } from '../lib/rejections';
 import { rejectionWorkbook } from '../lib/rejectionWorkbook';
 import { downloadBlob } from '../lib/download';
 import '../styles/order-files.css';
@@ -9,6 +9,7 @@ export default function OrderFiles({ hidden }) {
   const [reports,setReports]=useState([]), [error,setError]=useState(''), [busy,setBusy]=useState(false), [ignored,setIgnored]=useState(0), [page,setPage]=useState(0);
   const folder=useRef(null), files=useRef(null);
   const rows=useMemo(()=>combineRejections(reports),[reports]);
+  const totalAmount = useMemo(() => rejectionAmount(rows).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }), [rows]);
   const selected=reports.filter(r=>r.included);
   const invalid=selected.some(r=>r.invalid.length);
   const mismatches=selected.filter(r=>r.declared!==null && r.declared!==r.records.length);
@@ -49,7 +50,7 @@ export default function OrderFiles({ hidden }) {
         <button disabled={busy||!rows.length||invalid} onClick={download}>Descargar Excel unido</button>
       </div>
     </div>
-    <div className="order-files-status" role="status">{busy?'Leyendo archivos…':`${selected.length} archivos incluidos · ${rows.length.toLocaleString('es-MX')} registros${qnas.length?' · QNA '+qnas.join(', '):''}`}{ignored>0&&` · ${ignored} archivos sin reporte omitidos`}</div>
+    <div className="order-files-status" role="status">{busy?'Leyendo archivos…':`${selected.length} archivos incluidos · ${rows.length.toLocaleString('es-MX')} registros · Importe total: ${totalAmount}${qnas.length?' · QNA '+qnas.join(', '):''}`}{ignored>0&&` · ${ignored} archivos sin reporte omitidos`}</div>
     {error&&<p role="alert" className="message error">{error}</p>}
     {invalid&&<p role="alert">Hay líneas con RFC que no se pudieron interpretar. Revisa las líneas indicadas antes de descargar, o excluye ese archivo.</p>}
     {mismatches.length>0&&<p role="alert">{mismatches.length} archivos no coinciden con su total declarado. Revisa el resumen.</p>}

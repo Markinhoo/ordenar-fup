@@ -14,4 +14,4 @@ const Page = path.endsWith('/activar') || path.endsWith('/activar.html') ? Activ
   : oldRoom ? LegacyRoomPage
     : ControlPage;
 
-createRoot(document.getElementById('root')).render(<Suspense fallback={<div role="status" className="app-loading">Abriendo Ordenar FUP…</div>}><Page /></Suspense>);
+createRoot(document.getElementById('root')).render(<Suspense fallback={<div role="status" className="app-loading">Abriendo Ordenamiento de datos…</div>}><Page /></Suspense>);

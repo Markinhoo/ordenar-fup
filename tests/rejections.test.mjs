@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { unzipSync, strFromU8 } from 'fflate';
 const url='data:text/javascript;base64,'+Buffer.from(await readFile(new URL('../src/lib/rejections.js',import.meta.url))).toString('base64');
-const {parseRejections, prepareReports, combineRejections, decodeReport}=await import(url);
+const {parseRejections, prepareReports, combineRejections, decodeReport, rejectionAmount}=await import(url);
 const bookSource=(await readFile(new URL('../src/lib/rejectionWorkbook.js',import.meta.url),'utf8')).replace("'./rejections'",JSON.stringify(url)).replace("'fflate'",JSON.stringify(import.meta.resolve('fflate')));
 const {rejectionWorkbook}=await import('data:text/javascript;base64,'+Buffer.from(bookSource).toString('base64'));
 const report=(company,lines,total)=>`QNA.PROC: 202620\nDESCUENTOS DE '${company}' RECHAZADOS\nREG.FED.CAUS. NOMBRE T.MOV. CVE. IMPORTE DESDE HASTA OBSERVACION\n${lines.join('\n')}\nRegistros: ${total}`;
@@ -32,4 +32,11 @@ test('workbook has single header, numeric amounts, summary and literal strings',
  const reports=prepareReports([parseRejections('a',report('A',[row.replace('NOMBRE DE PRUEBA','=1+1')],1))]);
  const z=unzipSync(rejectionWorkbook(reports).bytes),sheet=strFromU8(z['xl/worksheets/sheet1.xml']);
  assert.equal((sheet.match(/REG.FED.CAUS./g)||[]).length,1);assert.ok(sheet.includes('<v>1234.5</v>'));assert.ok(sheet.includes('=1+1'));assert.ok(!sheet.includes('<f>'));assert.ok(z['xl/worksheets/sheet2.xml']);assert.ok(strFromU8(z['xl/styles.xml']).includes('FFBFBFBF'));
+});
+
+test('total amount sums cents only for included records',()=>{
+ const a={included:true,records:[['A','','','71',0.1],['B','','','71',0.2],['C','','','71',-0.05]]};
+ const b={included:false,records:[['D','','','71',999]]};
+ assert.equal(rejectionAmount(combineRejections([a,b])),0.25);
+ assert.equal(rejectionAmount([]),0);
 });
