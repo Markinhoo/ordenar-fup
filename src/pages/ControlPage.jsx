@@ -6,6 +6,7 @@ import ThemeToggle from '../components/ThemeToggle';
 import LoginPanel from '../components/LoginPanel';
 import AccountModal from '../components/AccountModal';
 import UsersPage from '../components/UsersPage';
+import OrderFiles from '../components/OrderFiles';
 import BatchSetup from '../components/BatchSetup';
 import BatchList from '../components/BatchList';
 import HistoryView from '../components/HistoryView';
@@ -162,9 +163,9 @@ export default function ControlPage() {
     setSection('waiting'); setAccountView(null); setScanMode(null); setPhoto(null); message('');
   }
 
-  const title = section === 'users' ? 'Administrar usuarios' : section === 'setup' ? 'Preparar lote y ordenar Excel' : section === 'waiting' ? 'Verificación de documentos'
+  const title = section === 'files' ? 'Ordenar archivos' : section === 'users' ? 'Administrar usuarios' : section === 'setup' ? 'Preparar lote y ordenar Excel' : section === 'waiting' ? 'Verificación de documentos'
     : batch?.isAdmin ? 'Control de la encargada' : 'Escaneo de documentos';
-  const meta = section === 'users' ? 'Crea cuentas, cambia roles y administra los accesos del equipo.' : section === 'setup' ? 'Un archivo y una asignación para el lote compartido y el Excel descargable.'
+  const meta = section === 'files' ? 'Une los TXT de descuentos rechazados y verifica los totales por archivo.' : section === 'users' ? 'Crea cuentas, cambia roles y administra los accesos del equipo.' : section === 'setup' ? 'Un archivo y una asignación para el lote compartido y el Excel descargable.'
     : section === 'waiting' ? 'La encargada aún no te asigna un lote. Cuando lo haga aparecerá aquí.'
       : batch ? `${qnaLabel(batch.qna)} · ${batch.fileName} · ${batch.records.length} registros` : '';
 
@@ -190,6 +191,7 @@ export default function ControlPage() {
           onClick={() => setSection(batch ? 'list' : isAdmin ? 'setup' : 'waiting')}><span className="nav-long">Listado y avance</span><span className="nav-short">Listado</span></button>
         {isAdmin && batches.length > 0 && <button type="button" className={section === 'history' ? 'active' : ''} aria-current={section === 'history' ? 'page' : undefined} onClick={() => setSection('history')}><span className="nav-long">Bitácora por QNA</span><span className="nav-short">Bitácora</span></button>}
         {isAdmin && <button type="button" className={section === 'users' ? 'active' : ''} aria-current={section === 'users' ? 'page' : undefined} onClick={() => { setSection('users'); loadUsers(); }}>Usuarios</button>}
+        <button type="button" className={section === 'files' ? 'active' : ''} aria-current={section === 'files' ? 'page' : undefined} onClick={() => setSection('files')}>Ordenar archivos</button>
       </nav>}
       <div className="header-right"><ThemeToggle theme={theme} onToggle={toggleTheme} />
         {session && account && <ProfileMenu account={account} isAdmin={isAdmin}
@@ -199,7 +201,7 @@ export default function ControlPage() {
     </header>
     {pairing ? <BrandedLoader /> : !session ? <LoginPanel onLogin={setSession} /> : loading ? <BrandedLoader /> : !account ? <main className="auth-panel"><div className="auth-card"><p role="status">No se pudo abrir tu cuenta.</p><p className="message error">{notice.text}</p><button type="button" onClick={signOut}>Salir e intentar de nuevo</button></div></main> : <main className="app-panel">
       <div className="app-top"><div><p className="eyebrow">VERIFICACIÓN FUP</p><h1>{title}</h1><p>{meta}</p></div>
-        <div className="top-actions" hidden={section === 'users'}>
+        <div className="top-actions" hidden={section === 'users' || section === 'files'}>
           {batches.length > 0 && <><select aria-label="Elegir lote" value={batch?.id || ''} onChange={(event) => openBatch(event.target.value).catch((error) => message(error.message, true))}>
             {batches.map((item) => <option key={item.id} value={item.id}>{qnaLabel(item.qna)} · {item.fileName}</option>)}
           </select>{isAdmin && <button type="button" onClick={() => { setSetupVersion((value) => value + 1); setSection('setup'); }}>Nuevo lote</button>}</>}
@@ -207,6 +209,7 @@ export default function ControlPage() {
       </div>
       {(!online || syncError) && <p className="connection-warning" role="alert">{!online ? 'Sin conexión. Los cambios no se pueden guardar.' : 'No se pudo sincronizar. El listado puede estar desactualizado.'}</p>}
       <p className={`message${notice.error ? ' error' : ''}`} role="status" aria-live="polite">{notice.text}</p>
+      <OrderFiles hidden={section !== 'files'} />
       {isAdmin && <BatchSetup key={setupVersion} users={users} hidden={section !== 'setup'} onCreate={createBatch} onMessage={message} />}
       {isAdmin && <UsersPage account={account} users={users} hidden={section !== 'users'} onUsersChanged={loadUsers} onAccountChanged={setAccount} />}
       <section className="section waiting-section" hidden={section !== 'waiting'}><div className="panel waiting-card"><h2>Listo para verificar</h2><p>Cuando la encargada te asigne un lote, aparecerá aquí automáticamente con tu QR para abrirlo en el celular.</p></div></section>
