@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { accounts, lastBatchKey, logout, readSession, rpc, saveSession } from '../lib/api';
+import { canAccess, firstSection } from '../lib/access';
 import { qnaLabel } from '../lib/qna';
 import { useTheme } from '../lib/theme';
 import ThemeToggle from '../components/ThemeToggle';
@@ -22,6 +23,7 @@ export default function ControlPage() {
   const [theme, toggleTheme] = useTheme();
   const [session, setSession] = useState(readSession);
   const [pairing, setPairing] = useState(() => new URLSearchParams(location.hash.slice(1)).get('pair') || '');
+  const [accessRevision, setAccessRevision] = useState(0);
   const [account, setAccount] = useState(null);
   const [users, setUsers] = useState([]);
   const [batches, setBatches] = useState([]);
@@ -37,6 +39,11 @@ export default function ControlPage() {
   const [historyVersion, setHistoryVersion] = useState(0);
   const [setupVersion, setSetupVersion] = useState(0);
   const [loading, setLoading] = useState(!!session);
+  const canSetup = canAccess(account, 'setup');
+  const canList = canAccess(account, 'list');
+  const canFiles = canAccess(account, 'files');
+  const canHistory = canAccess(account, 'history');
+  const canUsers = canAccess(account, 'users');
   const isAdmin = account?.isAdmin === true;
   const message = useCallback((text, error = false) => setNotice({ text, error }), []);
 
@@ -49,6 +56,26 @@ export default function ControlPage() {
       .finally(() => { if (active) { history.replaceState(null, '', location.pathname + location.search); setPairing(''); } });
     return () => { active = false; };
   }, [pairing, message]);
+
+  useEffect(() => {
+    if (!session || !account) return;
+    let active = true;
+    const signature = value => JSON.stringify([value.role,value.area,value.isSuperAdmin,value.permissions]);
+    async function checkAccess() {
+      if (document.hidden) return;
+      try {
+        const fresh = await accounts('profile');
+        if (active && signature(fresh) !== signature(account)) {
+          setAccount(fresh); setBatch(null); setUsers([]); setBatches([]); setScanMode(null);
+          const first=firstSection(fresh); setSection(first==='list'?'waiting':first);
+          setAccessRevision(value=>value+1);
+        }
+      } catch { /* Existing session handling runs through the normal account loader. */ }
+    }
+    const timer=setInterval(checkAccess,30000);
+    window.addEventListener('focus',checkAccess);
+    return ()=>{active=false;clearInterval(timer);window.removeEventListener('focus',checkAccess);};
+  }, [session?.access_token, account]);
 
   const openBatch = useCallback(async (id) => {
     const data = await rpc('v2_get_batch', { p_batch_id: id });
@@ -63,7 +90,7 @@ export default function ControlPage() {
     const data = await rpc('v2_get_batch', { p_batch_id: batch.id });
     setBatch(data);
     if (historyToo) setHistoryVersion((value) => value + 1);
-  }, [batch?.id]);
+  }, [batch?.id, canSetup, canList, canFiles]);
 
   useEffect(() => {
     if (!session) { setLoading(false); return; }
@@ -75,29 +102,29 @@ export default function ControlPage() {
         if (!active) return;
         setAccount(profile);
         const [directory, owned] = await Promise.all([
-          profile.isAdmin ? accounts('list-users') : Promise.resolve({ users: [] }),
-          rpc('v2_list_batches'),
+          profile.isSuperAdmin ? accounts('list-users') : canAccess(profile,'setup') ? accounts('list-workers') : Promise.resolve({ users: [] }),
+          canAccess(profile,'list') ? rpc('v2_list_batches') : Promise.resolve([]),
         ]);
         if (!active) return;
         setUsers(directory.users); setBatches(owned);
         const url = new URL(location.href);
         const requestedSetup = /\/organizar(?:\.html)?$/i.test(url.pathname) || url.searchParams.get('section') === 'setup';
         if (requestedSetup) { url.pathname = '/'; url.searchParams.delete('section'); history.replaceState(null, '', url); }
-        if (url.searchParams.has('invite')) {
+        if (canAccess(profile,'list') && url.searchParams.has('invite')) {
           const claim = await rpc('v2_claim_worker', { p_token: url.searchParams.get('invite') });
           url.searchParams.delete('invite'); url.searchParams.set('b', claim.batchId);
           history.replaceState(null, '', url);
           message(`Acceso activado para ${claim.name}.`);
         }
-        const candidates = scanOnly ? [url.searchParams.get('b')].filter(Boolean)
+        const candidates = !canAccess(profile,'list') ? [] : scanOnly ? [url.searchParams.get('b')].filter(Boolean)
           : [...new Set([url.searchParams.get('b'), localStorage.getItem(lastBatchKey), owned[0]?.id].filter(Boolean))];
         let opened = false;
         for (const id of candidates) {
           try { await openBatch(id); opened = true; break; }
           catch (error) { if (id === url.searchParams.get('b')) message(error.message, true); }
         }
-        if (requestedSetup && profile.isAdmin) setSection('setup');
-        else if (!opened) setSection(profile.isAdmin ? 'setup' : 'waiting');
+        if (requestedSetup && canAccess(profile,'setup')) setSection('setup');
+        else if (!opened) { const first=firstSection(profile); setSection(first==='list'?'waiting':first); }
         if (!profile.recoverySet) { setAccountView('me'); message('Configura tu pregunta de respaldo para recuperar tu acceso.'); }
       } catch (error) {
         if (!active) return;
@@ -108,20 +135,20 @@ export default function ControlPage() {
     }
     boot();
     return () => { active = false; };
-  }, [session?.access_token]);
+  }, [session?.access_token, accessRevision]);
 
   useEffect(() => {
     if (!batch?.id) return;
     const timer = setInterval(() => {
       if (document.hidden) return;
       rpc('v2_get_batch', { p_batch_id: batch.id }).then((data) => { setBatch(data); setSyncError(false); })
-        .catch(() => setSyncError(true));
+        .catch((error) => { setSyncError(true); if (/acceso|permiso|inexistente/i.test(error.message)) { setBatch(null); setBatches([]); setScanMode(null); setSection(canSetup?'setup':canList?'waiting':canFiles?'files':'none'); } });
     }, 5000);
     return () => clearInterval(timer);
   }, [batch?.id]);
 
   useEffect(() => {
-    if (!session || !account || isAdmin || batch?.id) return;
+    if (!session || !account || !canList || isAdmin || batch?.id) return;
     const timer = setInterval(() => {
       if (document.hidden) return;
       rpc('v2_list_batches').then(async (assigned) => {
@@ -130,7 +157,7 @@ export default function ControlPage() {
       }).catch((error) => message(`Sincronización: ${error.message}`, true));
     }, 5000);
     return () => clearInterval(timer);
-  }, [session?.access_token, account?.id, isAdmin, batch?.id, openBatch]);
+  }, [session?.access_token, account?.id, canList, isAdmin, batch?.id, openBatch]);
 
   useEffect(() => {
     function escape(event) {
@@ -142,11 +169,11 @@ export default function ControlPage() {
     return () => document.removeEventListener('keydown', escape);
   }, [scanMode, accountView]);
 
-  async function createBatch({ fileName, qna, records, workers }) {
+  async function createBatch({ fileName, qna, records, workers, area }) {
     message('Creando lote y asignaciones…');
     try {
       const created = await rpc('v2_create_batch', { p_file_name: fileName, p_qna: qna,
-        p_records: records, p_workers: workers });
+        p_records: records, p_workers: workers, p_area: area });
       setBatches(await rpc('v2_list_batches'));
       await openBatch(created.batchId);
       message('Lote creado. Cada operador verá su asignación y su QR al iniciar sesión.');
@@ -163,14 +190,14 @@ export default function ControlPage() {
     setSection('waiting'); setAccountView(null); setScanMode(null); setPhoto(null); message('');
   }
 
-  const title = section === 'files' ? 'Ordenar archivos' : section === 'users' ? 'Administrar usuarios' : section === 'setup' ? 'Preparar lote y ordenar Excel' : section === 'waiting' ? 'Verificación de documentos'
-    : batch?.isAdmin ? 'Control de la encargada' : 'Escaneo de documentos';
-  const meta = section === 'files' ? 'Une los TXT de descuentos rechazados y verifica los totales por archivo.' : section === 'users' ? 'Crea cuentas, cambia roles y administra los accesos del equipo.' : section === 'setup' ? 'Un archivo y una asignación para el lote compartido y el Excel descargable.'
+  const title = section === 'none' ? 'Sin secciones asignadas' : section === 'files' ? 'Ordenar archivos' : section === 'users' ? 'Administrar usuarios' : section === 'setup' ? 'Preparar lote y ordenar Excel' : section === 'waiting' ? 'Verificación de documentos'
+    : batch?.isAdmin ? 'Administración del área' : 'Escaneo de documentos';
+  const meta = section === 'none' ? 'Solicita acceso al administrador general.' : section === 'files' ? 'Une los TXT de descuentos rechazados y verifica los totales por archivo.' : section === 'users' ? 'Crea cuentas, cambia roles y administra los accesos del equipo.' : section === 'setup' ? 'Un archivo y una asignación para el lote compartido y el Excel descargable.'
     : section === 'waiting' ? 'La encargada aún no te asigna un lote. Cuando lo haga aparecerá aquí.'
       : batch ? `${qnaLabel(batch.qna)} · ${batch.fileName} · ${batch.records.length} registros` : '';
 
   if (scanOnly && (pairing || loading || (session && !account))) return <div className="scan-only-shell"><BrandedLoader /></div>;
-  if (scanOnly && (!session || !account || !batch)) return <div className="scan-only-shell"><div className="scan-reopen">
+  if (scanOnly && (!session || !account || !canList || !batch)) return <div className="scan-only-shell"><div className="scan-reopen">
     <h1>No se pudo abrir el escáner</h1><p role="alert">{notice.text || 'El QR venció o no tienes acceso a este lote. Genera otro QR desde tu sesión en la computadora.'}</p>
   </div></div>;
   if (scanOnly) return <div className="scan-only-shell">
@@ -186,40 +213,40 @@ export default function ControlPage() {
     <header className="control-header">
       <Brand />
       {session && account && <nav className="header-nav" aria-label="Secciones de trabajo">
-        {isAdmin && <button type="button" className={section === 'setup' ? 'active' : ''} aria-current={section === 'setup' ? 'page' : undefined} onClick={() => setSection('setup')}><span className="nav-long">Preparar lote y Excel</span><span className="nav-short">Preparar</span></button>}
-        <button type="button" className={section === 'list' || section === 'waiting' ? 'active' : ''} aria-current={section === 'list' || section === 'waiting' ? 'page' : undefined}
-          onClick={() => setSection(batch ? 'list' : isAdmin ? 'setup' : 'waiting')}><span className="nav-long">Listado y avance</span><span className="nav-short">Listado</span></button>
-        {isAdmin && batches.length > 0 && <button type="button" className={section === 'history' ? 'active' : ''} aria-current={section === 'history' ? 'page' : undefined} onClick={() => setSection('history')}><span className="nav-long">Bitácora por QNA</span><span className="nav-short">Bitácora</span></button>}
-        {isAdmin && <button type="button" className={section === 'users' ? 'active' : ''} aria-current={section === 'users' ? 'page' : undefined} onClick={() => { setSection('users'); loadUsers(); }}>Usuarios</button>}
-        <button type="button" className={section === 'files' ? 'active' : ''} aria-current={section === 'files' ? 'page' : undefined} onClick={() => setSection('files')}>Ordenar archivos</button>
+        {canSetup && <button type="button" className={section === 'setup' ? 'active' : ''} aria-current={section === 'setup' ? 'page' : undefined} onClick={() => setSection('setup')}><span className="nav-long">Preparar lote y Excel</span><span className="nav-short">Preparar</span></button>}
+        {canList && <button type="button" className={section === 'list' || section === 'waiting' ? 'active' : ''} aria-current={section === 'list' || section === 'waiting' ? 'page' : undefined}
+          onClick={() => setSection(batch ? 'list' : canSetup ? 'setup' : 'waiting')}><span className="nav-long">Listado y avance</span><span className="nav-short">Listado</span></button>}
+        {canHistory && batches.length > 0 && <button type="button" className={section === 'history' ? 'active' : ''} aria-current={section === 'history' ? 'page' : undefined} onClick={() => setSection('history')}><span className="nav-long">Bitácora por QNA</span><span className="nav-short">Bitácora</span></button>}
+        {canUsers && <button type="button" className={section === 'users' ? 'active' : ''} aria-current={section === 'users' ? 'page' : undefined} onClick={() => { setSection('users'); loadUsers(); }}>Usuarios</button>}
+        {canFiles && <button type="button" className={section === 'files' ? 'active' : ''} aria-current={section === 'files' ? 'page' : undefined} onClick={() => setSection('files')}>Ordenar archivos</button>}
       </nav>}
       <div className="header-right"><ThemeToggle theme={theme} onToggle={toggleTheme} />
-        {session && account && <ProfileMenu account={account} isAdmin={isAdmin}
+        {session && account && <ProfileMenu account={account} isAdmin={canUsers}
           onAccount={() => setAccountView('me')}
           onUsers={() => { setSection('users'); loadUsers(); }} onLogout={signOut} />}
       </div>
     </header>
     {pairing ? <BrandedLoader /> : !session ? <LoginPanel onLogin={setSession} /> : loading ? <BrandedLoader /> : !account ? <main className="auth-panel"><div className="auth-card"><p role="status">No se pudo abrir tu cuenta.</p><p className="message error">{notice.text}</p><button type="button" onClick={signOut}>Salir e intentar de nuevo</button></div></main> : <main className="app-panel">
-      <div className="app-top"><div><p className="eyebrow">VERIFICACIÓN FUP</p><h1>{title}</h1><p>{meta}</p></div>
+      <div className="app-top"><div><p className="eyebrow">ORDENAMIENTO DE DATOS</p><h1>{title}</h1><p>{meta}</p></div>
         <div className="top-actions" hidden={section === 'users' || section === 'files'}>
           {batches.length > 0 && <><select aria-label="Elegir lote" value={batch?.id || ''} onChange={(event) => openBatch(event.target.value).catch((error) => message(error.message, true))}>
             {batches.map((item) => <option key={item.id} value={item.id}>{qnaLabel(item.qna)} · {item.fileName}</option>)}
-          </select>{isAdmin && <button type="button" onClick={() => { setSetupVersion((value) => value + 1); setSection('setup'); }}>Nuevo lote</button>}</>}
+          </select>{canSetup && <button type="button" onClick={() => { setSetupVersion((value) => value + 1); setSection('setup'); }}>Nuevo lote</button>}</>}
         </div>
       </div>
       {(!online || syncError) && <p className="connection-warning" role="alert">{!online ? 'Sin conexión. Los cambios no se pueden guardar.' : 'No se pudo sincronizar. El listado puede estar desactualizado.'}</p>}
       <p className={`message${notice.error ? ' error' : ''}`} role="status" aria-live="polite">{notice.text}</p>
-      <OrderFiles hidden={section !== 'files'} />
-      {isAdmin && <BatchSetup key={setupVersion} users={users} hidden={section !== 'setup'} onCreate={createBatch} onMessage={message} />}
-      {isAdmin && <UsersPage account={account} users={users} hidden={section !== 'users'} onUsersChanged={loadUsers} onAccountChanged={setAccount} />}
+      {canFiles && <OrderFiles hidden={section !== 'files'} />}
+      {canSetup && <BatchSetup key={setupVersion} users={users} account={account} hidden={section !== 'setup'} onCreate={createBatch} onMessage={message} />}
+      {canUsers && <UsersPage account={account} users={users} hidden={section !== 'users'} onUsersChanged={loadUsers} onAccountChanged={setAccount} />}
       <section className="section waiting-section" hidden={section !== 'waiting'}><div className="panel waiting-card"><h2>Listo para verificar</h2><p>Cuando la encargada te asigne un lote, aparecerá aquí automáticamente con tu QR para abrirlo en el celular.</p></div></section>
-      {batch && <><BatchList key={batch.id} batch={batch} account={account} hidden={section !== 'list'} onMessage={message} onRefresh={refreshBatch}
+      {canList && batch && <><BatchList key={batch.id} batch={batch} account={account} hidden={section !== 'list'} onMessage={message} onRefresh={refreshBatch}
         onOpenScanner={() => setScanMode('camera')} onPhoto={(file) => { if (file) { setPhoto(file); setScanMode('photo'); } }} />
-        {isAdmin && <HistoryView batch={batch} batches={batches} hidden={section !== 'history'} version={historyVersion} onMessage={message} />}
+        {canHistory && <HistoryView batch={batch} batches={batches} hidden={section !== 'history'} version={historyVersion} onMessage={message} />}
       </>}
     </main>}
     {account && <AccountModal account={account} view={accountView} onClose={() => setAccountView(null)} onAccountChanged={setAccount} />}
-    {batch && <ScanModal batch={batch} mode={scanMode} photo={photo}
+    {canList && batch && <ScanModal batch={batch} mode={scanMode} photo={photo}
       onClose={() => { setScanMode(null); setPhoto(null); }} onRefresh={refreshBatch} onMessage={message} />}
   </div>;
 }

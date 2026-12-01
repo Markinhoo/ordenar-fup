@@ -49,17 +49,38 @@ async function isAdmin(user) {
 }
 
 async function accountByUser(userId) {
-  const rows = await supabase(`/rest/v1/v3_accounts?user_id=eq.${encodeURIComponent(userId)}&select=user_id,email,username,name,role,area,recovery_question`,
+  const rows = await supabase(`/rest/v1/v3_accounts?user_id=eq.${encodeURIComponent(userId)}&select=user_id,email,username,name,role,area,is_super_admin,permissions,recovery_question`,
     'GET', undefined, secretKey, 'fup-sep');
   return rows?.[0] || null;
 }
 
 async function accountByUsername(username) {
-  const rows = await supabase(`/rest/v1/v3_accounts?username=eq.${encodeURIComponent(username)}&select=user_id,email,username,name,role,area,recovery_question`,
+  const rows = await supabase(`/rest/v1/v3_accounts?username=eq.${encodeURIComponent(username)}&select=user_id,email,username,name,role,area,is_super_admin,permissions,recovery_question`,
     'GET', undefined, secretKey, 'fup-sep');
   return rows?.[0] || null;
 }
 
+function accessFields(input, previous = null) {
+  const displayRole = input.role ?? (previous?.is_super_admin ? 'superadmin' : previous?.role ?? 'operador');
+  if (!['superadmin', 'administrador', 'operador'].includes(displayRole)) throw new Error('Rol inválido');
+  const is_super_admin = displayRole === 'superadmin';
+  const role = is_super_admin ? 'administrador' : displayRole;
+  const area = is_super_admin ? null : (input.area ?? previous?.area ?? 'Nómina');
+  if (!is_super_admin && !userAreas.has(area)) throw new Error('Selecciona un área válida.');
+  const allowed = role === 'administrador' ? ['setup','list','history','files'] : ['list','files'];
+  const defaults = role === 'administrador' ? allowed : ['list'];
+  const value = is_super_admin ? allowed : input.permissions ?? (displayRole === (previous?.is_super_admin ? 'superadmin' : previous?.role) ? previous.permissions : defaults) ?? defaults;
+  if (!Array.isArray(value) || value.some(p => !allowed.includes(p))) throw new Error('Permisos inválidos para el rol.');
+  const permissions = [...new Set(value)];
+  if ((permissions.includes('setup') || permissions.includes('history')) && !permissions.includes('list')) throw new Error('Preparar lotes y bitácora requieren Listado y avance.');
+  return { role, area, is_super_admin, permissions };
+}
+function publicAccount(row) {
+  return { id: row.user_id, username: row.username, name: row.name,
+    role: row.is_super_admin ? 'superadmin' : row.role, area: row.area,
+    isSuperAdmin: row.is_super_admin === true, permissions: row.permissions || [], recoverySet: !!row.recovery_question };
+}
+function canScan(account) { return !!account && (account.is_super_admin || account.permissions?.includes('list')); }
 function cleanUsername(value) { return String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('es'); }
 function validUsername(value) { return /^[a-záéíóúüñ][a-z0-9áéíóúüñ._ -]{2,79}$/.test(value); }
 function validPassword(value) { return typeof value === 'string' && value.length >= 8 && value.length <= 128; }
@@ -158,7 +179,7 @@ Deno.serve(async (request) => {
       const userId = await supabase('/rest/v1/rpc/v10_consume_device_pair', 'POST',
         { p_token: token }, secretKey, 'fup-sep');
       const account = userId && await accountByUser(userId);
-      if (!account || !['operador', 'administrador'].includes(account.role)) return reply({ error: 'El QR venció o ya fue usado' }, 403, origin);
+      if (!canScan(account)) return reply({ error: 'El QR venció o ya fue usado' }, 403, origin);
       const link = await supabase('/auth/v1/admin/generate_link', 'POST',
         { type: 'magiclink', email: account.email }, secretKey);
       const hash = link?.hashed_token || link?.properties?.hashed_token;
@@ -177,16 +198,14 @@ Deno.serve(async (request) => {
     if (input.action === 'profile') {
       const account = await accountByUser(user.id);
       if (!account) return reply({ error: 'La encargada debe crear tu cuenta' }, 403, origin);
-      return reply({ id: account.user_id, username: account.username, name: account.name, role: account.role, area: account.area,
-        question: account.recovery_question || '', recoverySet: !!account.recovery_question,
-        isAdmin: admin }, 200, origin);
+      return reply({ ...publicAccount(account), question: account.recovery_question || '', isAdmin: admin }, 200, origin);
     }
 
     const account = await accountByUser(user.id);
     if (!account) return reply({ error: 'Cuenta sin autorización FUP' }, 403, origin);
 
     if (input.action === 'issue-device') {
-      if (!['operador', 'administrador'].includes(account.role)) return reply({ error: 'Cuenta sin acceso FUP' }, 403, origin);
+      if (!canScan(account)) return reply({ error: 'Cuenta sin acceso FUP' }, 403, origin);
       const token = await supabase('/rest/v1/rpc/v10_issue_device_pair', 'POST',
         {}, user.token, 'fup-sep');
       return reply({ token, expiresIn: 120 }, 200, origin);
@@ -216,21 +235,26 @@ Deno.serve(async (request) => {
       return reply({ ok: true }, 200, origin);
     }
 
-    if (!admin) return reply({ error: 'Solo la cuenta administradora puede gestionar usuarios' }, 403, origin);
+    if (input.action === 'list-workers') {
+      if (!admin || (!account.is_super_admin && !account.permissions?.includes('setup')))
+        return reply({ error: 'Sin permiso para preparar lotes' }, 403, origin);
+      const filter = account.is_super_admin ? '' : '&area=eq.' + encodeURIComponent(account.area);
+      const rows = await supabase('/rest/v1/v3_accounts?select=user_id,username,name,role,area&role=eq.operador&permissions=cs.%7Blist%7D' + filter, 'GET', undefined, secretKey, 'fup-sep');
+      return reply({ users: rows.map(row => ({ id: row.user_id, username: row.username, name: row.name, role: row.role, area: row.area, permissions: ['list'] })) }, 200, origin);
+    }
+    if (!account.is_super_admin) return reply({ error: 'Solo el administrador general puede gestionar usuarios' }, 403, origin);
 
     if (input.action === 'list-users') {
-      const rows = await supabase('/rest/v1/v3_accounts?select=user_id,username,name,role,area,recovery_question,created_at&order=created_at.asc',
+      const rows = await supabase('/rest/v1/v3_accounts?select=user_id,username,name,role,area,is_super_admin,permissions,recovery_question,created_at&order=created_at.asc',
         'GET', undefined, secretKey, 'fup-sep');
-      return reply({ users: rows.map((row) => ({ id: row.user_id, username: row.username,
-        name: row.name, role: row.role, area: row.area, recoverySet: !!row.recovery_question })) }, 200, origin);
+      return reply({ users: rows.map(publicAccount) }, 200, origin);
     }
 
     if (input.action === 'create-user') {
       const username = cleanUsername(input.username);
       const name = String(input.name || input.username || username).trim();
-      const role = String(input.role || 'operador');
-      const area = String(input.area || 'Nómina');
-      if (!userAreas.has(area)) return reply({ error: 'Selecciona un área válida.' }, 400, origin);
+      let access; try { access = accessFields(input); } catch (error) { return reply({ error: error.message }, 400, origin); }
+      const { role, area } = access;
       const question = String(input.question || '').trim();
       const answer = normalizedAnswer(input.answer);
       if (!validUsername(username)) return reply({ error: 'El usuario debe tener 3 a 80 caracteres: letras, números, espacios, punto, guion o guion bajo.' }, 400, origin);
@@ -245,7 +269,7 @@ Deno.serve(async (request) => {
       const created = await supabase('/auth/v1/admin/users', 'POST',
         { email, password: input.password, email_confirm: true, user_metadata: { name, username } });
       try { await supabase('/rest/v1/v3_accounts', 'POST',
-        { user_id: created.id, email, username, name, role, area, recovery_question: question,
+        { user_id: created.id, email, username, name, ...access, recovery_question: question,
           recovery_salt: salt, recovery_hash: await answerHash(answer, salt) }, secretKey, 'fup-sep'); }
       catch (error) {
         await supabase(`/auth/v1/admin/users/${created.id}`, 'DELETE').catch(() => {});
@@ -254,28 +278,18 @@ Deno.serve(async (request) => {
       return reply({ username, name, role, area }, 200, origin);
     }
 
-    if (input.action === 'set-role') {
-      const target = await accountByUser(String(input.userId || ''));
-      const role = String(input.role || '');
-      if (!target || !['administrador', 'operador'].includes(role)) return reply({ error: 'Usuario o rol inválido' }, 400, origin);
-      if (target.user_id === user.id) return reply({ error: 'No puedes cambiar tu propio rol' }, 400, origin);
-      await supabase(`/rest/v1/v3_accounts?user_id=eq.${encodeURIComponent(target.user_id)}`, 'PATCH',
-        { role }, secretKey, 'fup-sep');
-      return reply({ ok: true }, 200, origin);
-    }
-
     if (input.action === 'update-user') {
       const target = await accountByUser(String(input.userId || ''));
       const username = cleanUsername(input.username);
       const name = String(input.name || '').trim();
-      const area = input.area === undefined ? target?.area : String(input.area);
-      if (!userAreas.has(area)) return reply({ error: 'Selecciona un área válida.' }, 400, origin);
+      let access; try { access = accessFields(input, target); } catch (error) { return reply({ error: error.message }, 400, origin); }
+      if (target?.user_id === user.id && !access.is_super_admin) return reply({ error: 'No puedes quitarte el acceso general.' }, 400, origin);
       if (!target || !validUsername(username) || name.length < 2 || name.length > 80)
         return reply({ error: 'Usuario o nombre inválido' }, 400, origin);
       const taken = await accountByUsername(username);
       if (taken && taken.user_id !== target.user_id) return reply({ error: 'Ese nombre de usuario ya existe' }, 409, origin);
       await supabase(`/rest/v1/v3_accounts?user_id=eq.${encodeURIComponent(target.user_id)}`, 'PATCH',
-        { username, name, area }, secretKey, 'fup-sep');
+        { username, name, ...access }, secretKey, 'fup-sep');
       return reply({ ok: true }, 200, origin);
     }
 

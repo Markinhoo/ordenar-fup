@@ -170,3 +170,4 @@ body,:root[data-theme='dark'] body{background:var(--fup-wallpaper) center/cover 
 .users-edit-form>div{display:flex;gap:8px}
 @media(max-width:880px){.users-page{grid-template-columns:1fr;grid-template-rows:minmax(0,.8fr) minmax(0,1.2fr)}.users-create-panel .stack-form{grid-template-columns:repeat(2,minmax(0,1fr))}.users-create-panel .stack-form button{grid-column:1/-1}}
 @media(max-width:560px){.users-page{gap:8px}.users-page .panel{padding:11px}.users-create-panel .stack-form{grid-template-columns:1fr;gap:8px}.users-directory-heading{align-items:stretch;flex-direction:column;gap:4px}.users-directory-heading input{width:100%}.users-table{min-width:520px}}
+.users-edit-form{max-height:60%;overflow:auto}.batch-area-picker select{background:var(--fup-field);color:var(--fup-text);border:1px solid var(--fup-line)}

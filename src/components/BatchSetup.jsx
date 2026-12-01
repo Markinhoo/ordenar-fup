@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { userAreas } from '../lib/userAreas';
 import { initialQna, qnaCode, distribute } from '../lib/qna';
 import { parseRosterExcel } from '../lib/rosterExcel';
 import { readBook, generateBook, colorFor } from '../lib/excelBook';
@@ -6,7 +7,8 @@ import { downloadBlob } from '../lib/download';
 
 const workerColumns = 'clamp(24px, 3vw, 30px) minmax(0, 1fr) clamp(85px, 10vw, 112px)';
 
-export default function BatchSetup({ users, onCreate, onMessage, hidden }) {
+export default function BatchSetup({ users, account, onCreate, onMessage, hidden }) {
+  const [area, setArea] = useState(account.area || 'Nómina');
   const [fileName, setFileName] = useState('');
   const [records, setRecords] = useState([]);
   const [book, setBook] = useState(null);
@@ -16,7 +18,7 @@ export default function BatchSetup({ users, onCreate, onMessage, hidden }) {
   const [busy, setBusy] = useState(false);
   const [withColors, setWithColors] = useState(false);
   const sizes = useMemo(() => distribute(records.length, count), [records.length, count]);
-  const operators = users.filter((user) => user.role === 'operador');
+  const operators = users.filter((user) => user.role === 'operador' && user.area === area && user.permissions?.includes('list'));
   const unique = selected.slice(0, count).every((id) => operators.some((user) => user.id === id))
     && new Set(selected.slice(0, count)).size === count;
 
@@ -46,7 +48,7 @@ export default function BatchSetup({ users, onCreate, onMessage, hidden }) {
     const code = qnaCode(qna.month, qna.half);
     if (!code) { onMessage('Elige mes y quincena.', true); return; }
     setBusy(true);
-    try { await onCreate({ fileName, qna: code, records, workers }); }
+    try { await onCreate({ fileName, qna: code, records, workers, area }); }
     finally { setBusy(false); }
   }
 
@@ -65,6 +67,7 @@ export default function BatchSetup({ users, onCreate, onMessage, hidden }) {
   return <section className="section setup-section" hidden={hidden}>
     <div className="setup-card">
       <h2>1. Carga el archivo general</h2>
+      {account.isSuperAdmin ? <label className="batch-area-picker">Área del lote<select value={area} onChange={e=>{setArea(e.target.value);setSelected([]);}}>{userAreas.map(item=><option key={item}>{item}</option>)}</select></label> : <p>Área: <strong>{area}</strong></p>}
       <label className="file-picker">Seleccionar Excel .xlsx<input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => { loadFile(event.target.files[0]); event.target.value = ''; }} /></label>
       <p>{fileName ? `${fileName} · ${records.length} registros digitales ordenados por RFC` : 'Aún no hay archivo. Se tomarán RFC y folio del Excel.'}</p>
       <div className="qna-fields">

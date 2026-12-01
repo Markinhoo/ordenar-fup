@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { roleLabels } from '../lib/access';
 import { accounts } from '../lib/api';
 import { securityQuestions } from '../lib/securityQuestions';
 
@@ -23,7 +24,7 @@ export default function AccountModal({ account, view, onClose, onAccountChanged 
     <div className="account-card">
       <div className="account-heading"><h2>Mi cuenta</h2><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <p className={`message${error ? ' error' : ''}`} role="status">{message}</p>
-      <p>{account.name} · @{account.username} · {account.isAdmin ? 'Administrador' : 'Operador'}</p>
+      <p>{account.name} · @{account.username} · {roleLabels[account.role]} · {account.area || 'Todas las áreas'}</p>
       <form className="stack-form" onSubmit={(event) => { event.preventDefault(); run('change-password', { currentPassword, password: newPassword }, 'Contraseña actualizada.', () => { setCurrentPassword(''); setNewPassword(''); }); }}>
         <h3>Cambiar mi contraseña</h3>
         <input type="password" autoComplete="current-password" placeholder="Contraseña actual" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required />
