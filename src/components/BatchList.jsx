@@ -4,11 +4,13 @@ import { exportCsv } from '../lib/download';
 import { qnaLabel } from '../lib/qna';
 import CorrectRecord from './CorrectRecord';
 import { batchSummary, batchReportRows } from '../lib/batchReport';
+import RecordObservation from './RecordObservation';
 import PersonalQr from './PersonalQr';
 
 export default function BatchList({ batch, account, hidden, onMessage, onRefresh, onOpenScanner, onPhoto }) {
   const [workerFilter, setWorkerFilter] = useState('');
   const [editing, setEditing] = useState(null);
+  const [saving, setSaving] = useState({});
   const [reportBusy, setReportBusy] = useState(false);
   const summary = batchSummary(batch);
   const lastRecord = batch.records.filter((record) => record.checkedAt).sort((a,b) => new Date(b.checkedAt)-new Date(a.checkedAt))[0];
@@ -23,14 +25,14 @@ export default function BatchList({ batch, account, hidden, onMessage, onRefresh
 
   async function toggle(record, value) {
     if (!batch.isAdmin) return;
-    const note = prompt(`${value ? 'Marcar' : 'Desmarcar'} folio ${record.folio}. Escribe la observación obligatoria:`);
-    if (note === null) return;
-    if (note.trim().length < 5) { onMessage('La observación debe tener al menos 5 caracteres.', true); return; }
+    if (saving[record.id]) return;
+    const note = value ? (record.observation?.trim() || 'OK') : 'Revisión desmarcada';
+    setSaving(current => ({...current, [record.id]: true}));
     try {
       await rpc('v2_admin_set_status', { p_batch_id: batch.id, p_record_id: record.id, p_checked: value, p_observation: note.trim() });
-      onMessage(`Folio ${record.folio} ${value ? 'marcado' : 'desmarcado'} por la encargada.`);
+      onMessage(`Folio ${record.folio} ${value ? 'revisado' : 'pendiente'} por ${account.name}.`);
       await onRefresh(true);
-    } catch (error) { onMessage(error.message, true); }
+    } catch (error) { onMessage(error.message, true); } finally { setSaving(current => ({...current, [record.id]: false})); }
   }
 
   async function addMissing(event) {
@@ -58,7 +60,7 @@ export default function BatchList({ batch, account, hidden, onMessage, onRefresh
   function downloadRecords() {
     exportCsv([['QNA', 'RFC', 'Folio', 'Persona asignada', 'Estado', 'Responsable', 'Procedencia', 'Nivel', 'Fecha documento', 'Origen', 'Observación'],
       ...batch.records.map((record) => [qnaLabel(batch.qna), record.rfc, record.folio, people.get(record.assignedWorkerId) || '',
-        record.checkedAt ? 'Verificado' : 'Pendiente', record.checkedBy, record.procedencia, record.nivel, record.documentDate,
+        record.checkedAt ? 'Documento revisado' : 'Pendiente', record.checkedBy, record.procedencia, record.nivel, record.documentDate,
         record.source, record.observation])], `${qnaLabel(batch.qna)}_listado_FUP.csv`);
   }
 
@@ -96,15 +98,15 @@ export default function BatchList({ batch, account, hidden, onMessage, onRefresh
         <div><button type="button" onClick={downloadRecords}>Descargar CSV</button>{batch.isAdmin && <button type="button" disabled={reportBusy} onClick={downloadClosingReport}>{reportBusy ? 'Generando…' : 'Reporte de cierre'}</button>}</div></div>
       <div className="list-filters"><input type="search" placeholder="Buscar RFC, folio o persona" value={query} onChange={(event) => setQuery(event.target.value)} />
         <select aria-label="Filtrar persona asignada" value={workerFilter} onChange={(event) => setWorkerFilter(event.target.value)}><option value="">Todas las personas</option>{batch.workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}</option>)}<option value="unassigned">Sin asignar</option></select><label><input type="checkbox" checked={pendingOnly} onChange={(event) => setPendingOnly(event.target.checked)} /> Solo pendientes</label></div>
-      <div className="records-scroll"><table><thead><tr><th>✓</th><th>RFC / Folio</th><th>Asignado</th><th>Documento</th><th>Responsable</th></tr></thead>
+      <div className="records-scroll"><table><thead><tr><th>✓</th><th>RFC / Folio</th><th>Asignado</th><th>Documento</th><th>Responsable</th><th>Observaciones</th></tr></thead>
         <tbody>{visible.length ? visible.map((record) => <tr key={record.id} className={record.checkedAt ? record.digital ? 'record-checked' : 'record-manual' : ''}>
-          <td><input className="record-check" type="checkbox" checked={!!record.checkedAt} disabled={!batch.isAdmin}
+          <td><input className="record-check" type="checkbox" checked={!!record.checkedAt} disabled={!batch.isAdmin || saving[record.id]}
             aria-label={`Verificado: ${record.folio}. Solo la encargada puede cambiar manualmente.`} onChange={(event) => toggle(record, event.target.checked)} /></td>
           <td><strong>{record.rfc || 'Sin RFC'}</strong><small>Folio {record.folio}{record.digital ? '' : ' · No digital'}</small></td>
           <td>{people.get(record.assignedWorkerId) || 'Sin asignar'}</td>
-          <td>{record.checkedAt ? [record.procedencia, record.nivel, record.documentDate].filter(Boolean).join(' · ') || 'Marca manual' : 'Pendiente'}</td>
-          <td>{batch.isAdmin && record.checkedAt && <button type="button" onClick={() => setEditing(record)}>Corregir datos</button>}{record.checkedBy || '—'}{record.observation && <small>{record.observation}</small>}</td>
-        </tr>) : <tr><td colSpan="5" className="empty-row">No hay registros con este filtro.</td></tr>}</tbody>
+          <td>{record.checkedAt ? 'Documento revisado' : 'Pendiente'}<small>{[record.procedencia, record.nivel, record.documentDate].filter(Boolean).join(' · ')}</small></td>
+          <td>{batch.isAdmin && record.checkedAt && <button type="button" onClick={() => setEditing(record)}>Corregir datos</button>}{record.checkedBy || '—'}</td><td><RecordObservation key={record.id + (record.observation || "")} record={record} batchId={batch.id} editable={batch.isAdmin && !saving[record.id]} onRefresh={onRefresh} onMessage={onMessage} /></td>
+        </tr>) : <tr><td colSpan="6" className="empty-row">No hay registros con este filtro.</td></tr>}</tbody>
       </table></div><small>Cualquier operador asignado al lote puede escanear un folio. La asignación inicial permanece; Responsable muestra a quien hizo el último escaneo.</small>
     </div>
   </section>;

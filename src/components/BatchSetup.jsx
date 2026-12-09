@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { assignmentCount, eligibleWorkers, availableWorkers, completeAssignment } from '../lib/workerAssignment';
 import { userAreas } from '../lib/userAreas';
 import { initialQna, qnaCode, distribute } from '../lib/qna';
 import { parseRosterExcel } from '../lib/rosterExcel';
@@ -12,15 +13,15 @@ export default function BatchSetup({ users, account, onCreate, onMessage, hidden
   const [fileName, setFileName] = useState('');
   const [records, setRecords] = useState([]);
   const [book, setBook] = useState(null);
-  const [count, setCount] = useState(2);
+  const [count, setCount] = useState('2');
   const [selected, setSelected] = useState([]);
   const [qna, setQna] = useState(initialQna);
   const [busy, setBusy] = useState(false);
   const [withColors, setWithColors] = useState(false);
-  const sizes = useMemo(() => distribute(records.length, count), [records.length, count]);
-  const operators = users.filter((user) => user.role === 'operador' && user.area === area && user.permissions?.includes('list'));
-  const unique = selected.slice(0, count).every((id) => operators.some((user) => user.id === id))
-    && new Set(selected.slice(0, count)).size === count;
+  const personCount = assignmentCount(count, records.length);
+  const sizes = useMemo(() => distribute(records.length, personCount), [records.length, personCount]);
+  const operators = eligibleWorkers(users, area);
+  const unique = completeAssignment(selected, personCount, operators);
 
   async function loadFile(file) {
     if (!file) return;
@@ -33,14 +34,14 @@ export default function BatchSetup({ users, account, onCreate, onMessage, hidden
       const nextBook = readBook(bytes);
       if (next.length !== nextBook.sheet.slots.length) throw new Error('El conteo de registros no coincide entre el listado y el Excel. Revisa el archivo.');
       setRecords(next); setBook(nextBook); setFileName(file.name);
-      setCount((current) => Math.min(current, next.length));
+      setCount((current) => String(Math.min(Number(current) || 2, next.length)));
       onMessage('Archivo leído. El reparto y el Excel ordenado están listos para preparar.');
     } catch (error) { setRecords([]); setBook(null); setFileName(''); onMessage(error.message, true); }
   }
 
   async function create() {
     if (busy || !records.length || !unique) return;
-    const workers = selected.slice(0, count).map((id, index) => {
+    const workers = selected.slice(0, personCount).map((id, index) => {
       const user = users.find((item) => item.id === id);
       return user && { userId: user.id, target: sizes[index] };
     });
@@ -55,7 +56,7 @@ export default function BatchSetup({ users, account, onCreate, onMessage, hidden
   function download() {
     if (!book || (withColors && !unique) || busy) return;
     try {
-      const names = withColors ? selected.slice(0, count).map((id) => users.find((user) => user.id === id)?.name) : [];
+      const names = withColors ? selected.slice(0, personCount).map((id) => users.find((user) => user.id === id)?.name) : [];
       if (withColors && names.some((name) => !name)) throw new Error('Selecciona una cuenta distinta para cada persona.');
       const bytes = generateBook(book, names, { withColors });
       downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
@@ -79,16 +80,16 @@ export default function BatchSetup({ users, account, onCreate, onMessage, hidden
       <h2>2. Reparte el lote y ordena el Excel</h2>
       <p>Elige cuántas personas trabajarán y selecciona sus nombres. El sistema reparte todos los registros del Excel en orden alfabético por RFC.</p>
       <label className="count-label">Personas <input type="number" min="1" max={Math.min(50, records.length || 50)} value={count}
-        onChange={(event) => setCount(Math.max(1, Math.min(50, records.length || 50, Number(event.target.value) || 1)))} /></label>
+        onChange={(event) => { setCount(event.target.value); }} onBlur={() => { const next = Math.max(1, personCount); setCount(String(next)); setSelected(current => current.slice(0, next)); }} /></label>
       <div className="worker-heading" style={{ gridTemplateColumns: workerColumns }} aria-hidden="true"><span>Color</span><span>Persona</span><span>Hojas</span></div>
       <div className="worker-rows">{sizes.map((size, index) => <div className="worker-row" style={{ display: 'grid', gridTemplateColumns: workerColumns }} key={index}>
         <span className="worker-swatch" style={{ backgroundColor: colorFor(index) }} title={`Color de persona ${index + 1}`} aria-hidden="true" />
         <select aria-label={`Persona ${index + 1}`} value={selected[index] || ''} onChange={(event) => setSelected((current) => { const next = [...current]; next[index] = event.target.value; return next; })}>
           <option value="">Persona {index + 1}: selecciona usuario</option>
-          {operators.map((user) => <option key={user.id} value={user.id}>{user.name} (@{user.username})</option>)}
+          {availableWorkers(operators, selected, personCount, index).map((user) => <option key={user.id} value={user.id}>{user.name} (@{user.username})</option>)}
         </select><output className="worker-target" aria-label={`Hojas para persona ${index + 1}`}>{size} hojas</output>
       </div>)}</div>
-      <p className="allocation-notice">{records.length ? `${records.length} registros digitales repartidos entre ${count} ${count === 1 ? 'persona' : 'personas'}. ${unique ? 'Todos tienen responsable.' : 'Selecciona una cuenta distinta para cada persona.'}` : 'Carga el Excel para calcular el reparto.'}</p>
+      <p className="allocation-notice">{records.length ? `${records.length} registros digitales repartidos entre ${personCount} ${personCount === 1 ? 'persona' : 'personas'}. ${unique ? 'Todos tienen responsable.' : 'Selecciona una cuenta distinta para cada persona.'}` : 'Carga el Excel para calcular el reparto.'}</p>
       <div className="setup-actions"><button className="primary" type="button" onClick={create} disabled={!records.length || !unique || busy}>Crear lote de trabajo</button>
         <label className="color-download-option"><input type="checkbox" checked={withColors} onChange={(event) => setWithColors(event.target.checked)} /> Con colores</label>
         <button type="button" onClick={download} disabled={!book || (withColors && !unique) || busy}>Descargar Excel ordenado</button></div>

@@ -239,7 +239,7 @@ Deno.serve(async (request) => {
       if (!admin || (!account.is_super_admin && !account.permissions?.includes('setup')))
         return reply({ error: 'Sin permiso para preparar lotes' }, 403, origin);
       const filter = account.is_super_admin ? '' : '&area=eq.' + encodeURIComponent(account.area);
-      const rows = await supabase('/rest/v1/v3_accounts?select=user_id,username,name,role,area&role=eq.operador&permissions=cs.%7Blist%7D' + filter, 'GET', undefined, secretKey, 'fup-sep');
+      const rows = await supabase('/rest/v1/v3_accounts?select=user_id,username,name,role,area&role=in.(operador,administrador)&permissions=cs.%7Blist%7D' + filter, 'GET', undefined, secretKey, 'fup-sep');
       return reply({ users: rows.map(row => ({ id: row.user_id, username: row.username, name: row.name, role: row.role, area: row.area, permissions: ['list'] })) }, 200, origin);
     }
     if (!account.is_super_admin) return reply({ error: 'Solo el administrador general puede gestionar usuarios' }, 403, origin);
