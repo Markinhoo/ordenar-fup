@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { accounts, lastBatchKey, logout, readSession, rpc, saveSession } from '../lib/api';
 import { canAccess, firstSection } from '../lib/access';
 import { qnaLabel } from '../lib/qna';
@@ -28,6 +28,7 @@ export default function ControlPage() {
   const [users, setUsers] = useState([]);
   const [batches, setBatches] = useState([]);
   const [batch, setBatch] = useState(null);
+  const batchRevision = useRef(0);
   const [syncError, setSyncError] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => { const update = () => setOnline(navigator.onLine); window.addEventListener('online', update); window.addEventListener('offline', update); return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); }; }, []);
@@ -78,7 +79,9 @@ export default function ControlPage() {
   }, [session?.access_token, account]);
 
   const openBatch = useCallback(async (id) => {
+    const revision = ++batchRevision.current;
     const data = await rpc('v2_get_batch', { p_batch_id: id });
+    if (revision !== batchRevision.current) return null;
     setBatch(data); setSection('list');
     localStorage.setItem(lastBatchKey, id);
     const url = new URL(location.href); url.searchParams.set('b', id); history.replaceState(null, '', url);
@@ -87,7 +90,9 @@ export default function ControlPage() {
 
   const refreshBatch = useCallback(async (historyToo = false) => {
     if (!batch?.id) return;
+    const revision = batchRevision.current;
     const data = await rpc('v2_get_batch', { p_batch_id: batch.id });
+    if (revision !== batchRevision.current) return;
     setBatch(data);
     if (historyToo) setHistoryVersion((value) => value + 1);
   }, [batch?.id, canSetup, canList, canFiles]);
@@ -139,12 +144,14 @@ export default function ControlPage() {
 
   useEffect(() => {
     if (!batch?.id) return;
+    let active = true;
+    const revision = batchRevision.current;
     const timer = setInterval(() => {
       if (document.hidden) return;
-      rpc('v2_get_batch', { p_batch_id: batch.id }).then((data) => { setBatch(data); setSyncError(false); })
-        .catch((error) => { setSyncError(true); if (/acceso|permiso|inexistente/i.test(error.message)) { setBatch(null); setBatches([]); setScanMode(null); setSection(canSetup?'setup':canList?'waiting':canFiles?'files':'none'); } });
+      rpc('v2_get_batch', { p_batch_id: batch.id }).then((data) => { if (!active || revision !== batchRevision.current) return; setBatch(data); setSyncError(false); })
+        .catch((error) => { if (!active || revision !== batchRevision.current) return; setSyncError(true); if (/acceso|permiso|inexistente/i.test(error.message)) { setBatch(null); setBatches([]); setScanMode(null); setSection(canSetup?'setup':canList?'waiting':canFiles?'files':'none'); } });
     }, 5000);
-    return () => clearInterval(timer);
+    return () => { active = false; clearInterval(timer); };
   }, [batch?.id]);
 
   useEffect(() => {
@@ -169,15 +176,34 @@ export default function ControlPage() {
     return () => document.removeEventListener('keydown', escape);
   }, [scanMode, accountView]);
 
+  function startNewBatch() {
+    batchRevision.current += 1;
+    setBatch(null);
+    setScanMode(null);
+    setPhoto(null);
+    setSyncError(false);
+    message('');
+    localStorage.removeItem(lastBatchKey);
+    const url = new URL(location.href);
+    url.searchParams.delete('b');
+    url.searchParams.delete('invite');
+    history.replaceState(null, '', url);
+    setSetupVersion((value) => value + 1);
+    setSection('setup');
+  }
+
   async function createBatch({ fileName, qna, records, workers, area }) {
+    const revision = batchRevision.current;
     message('Creando lote y asignaciones…');
     try {
       const created = await rpc('v2_create_batch', { p_file_name: fileName, p_qna: qna,
         p_records: records, p_workers: workers, p_area: area });
       setBatches(await rpc('v2_list_batches'));
-      await openBatch(created.batchId);
+      if (revision !== batchRevision.current) return;
+      const opened = await openBatch(created.batchId);
+      if (!opened) return;
       message('Lote creado. Cada operador verá su asignación y su QR al iniciar sesión.');
-    } catch (error) { message(error.message, true); }
+    } catch (error) { if (revision === batchRevision.current) message(error.message, true); }
   }
 
   async function loadUsers() {
@@ -230,8 +256,9 @@ export default function ControlPage() {
       <div className="app-top"><div><p className="eyebrow">ORDENAMIENTO DE DATOS</p><h1>{title}</h1><p>{meta}</p></div>
         <div className="top-actions" hidden={section === 'users' || section === 'files'}>
           {batches.length > 0 && <><select aria-label="Elegir lote" value={batch?.id || ''} onChange={(event) => openBatch(event.target.value).catch((error) => message(error.message, true))}>
+            <option value="" disabled>Nuevo lote · sin archivo cargado</option>
             {batches.map((item) => <option key={item.id} value={item.id}>{qnaLabel(item.qna)} · {item.fileName}</option>)}
-          </select>{canSetup && <button type="button" onClick={() => { setSetupVersion((value) => value + 1); setSection('setup'); }}>Nuevo lote</button>}</>}
+          </select>{canSetup && <button type="button" onClick={startNewBatch}>Nuevo lote</button>}</>}
         </div>
       </div>
       {(!online || syncError) && <p className="connection-warning" role="alert">{!online ? 'Sin conexión. Los cambios no se pueden guardar.' : 'No se pudo sincronizar. El listado puede estar desactualizado.'}</p>}
