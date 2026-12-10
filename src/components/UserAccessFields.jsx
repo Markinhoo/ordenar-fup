@@ -13,6 +13,6 @@ export default function UserAccessFields({ role, area, permissions, onChange, ow
       {Object.entries(roleLabels).map(([id,label])=><option key={id} value={id}>{label}</option>)}
     </select></label>
     {general ? <p>Acceso a todas las áreas y administración de usuarios. Sin área asignada.</p> : <label>Área<select value={area||'Nómina'} onChange={e=>onChange({role,area:e.target.value,permissions})}>{userAreas.map(item=><option key={item}>{item}</option>)}</select></label>}
-    {!general && <fieldset className="user-section-permissions"><legend>Secciones permitidas</legend>{sectionOptions.filter(([id])=>role==='administrador'||['list','files'].includes(id)).map(([id,label])=><label key={id}><input type="checkbox" checked={permissions.includes(id)} onChange={e=>toggle(id,e.target.checked)}/>{label}</label>)}<small>Solo el administrador general puede gestionar usuarios.</small></fieldset>}
+    {!general && <fieldset className="user-section-permissions"><legend>Secciones permitidas</legend>{sectionOptions.filter(([id])=>role==='administrador'||['list','files','thirdParties'].includes(id)).map(([id,label])=><label key={id}><input type="checkbox" checked={permissions.includes(id)} onChange={e=>toggle(id,e.target.checked)}/>{label}</label>)}<small>Solo el administrador general puede gestionar usuarios.</small></fieldset>}
   </>;
 }

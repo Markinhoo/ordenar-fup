@@ -67,7 +67,7 @@ function accessFields(input, previous = null) {
   const role = is_super_admin ? 'administrador' : displayRole;
   const area = is_super_admin ? null : (input.area ?? previous?.area ?? 'Nómina');
   if (!is_super_admin && !userAreas.has(area)) throw new Error('Selecciona un área válida.');
-  const allowed = role === 'administrador' ? ['setup','list','history','files'] : ['list','files'];
+  const allowed = role === 'administrador' ? ['setup','list','history','files','thirdParties'] : ['list','files','thirdParties'];
   const defaults = role === 'administrador' ? allowed : ['list'];
   const value = is_super_admin ? allowed : input.permissions ?? (displayRole === (previous?.is_super_admin ? 'superadmin' : previous?.role) ? previous.permissions : defaults) ?? defaults;
   if (!Array.isArray(value) || value.some(p => !allowed.includes(p))) throw new Error('Permisos inválidos para el rol.');
