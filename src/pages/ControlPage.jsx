@@ -218,7 +218,7 @@ export default function ControlPage() {
     setSection('waiting'); setAccountView(null); setScanMode(null); setPhoto(null); message('');
   }
 
-  const title = section === 'thirdParties' ? 'Terceros no institucionales' : section === 'none' ? 'Sin secciones asignadas' : section === 'files' ? 'Ordenar archivos' : section === 'users' ? 'Administrar usuarios' : section === 'setup' ? 'Preparar lote y ordenar Excel' : section === 'waiting' ? 'Verificación de documentos'
+  const title = section === 'thirdParties' ? 'Terceros no institucionales' : section === 'none' ? 'Sin secciones asignadas' : section === 'files' ? 'Descuentos rechazados' : section === 'users' ? 'Administrar usuarios' : section === 'setup' ? 'Preparar lote y ordenar Excel' : section === 'waiting' ? 'Verificación de documentos'
     : batch?.isAdmin ? 'Administración del área' : 'Escaneo de documentos';
   const meta = section === 'thirdParties' ? 'Confronta por RFC y concepto y genera el TXT de envío y el Excel.' : section === 'none' ? 'Solicita acceso al administrador general.' : section === 'files' ? 'Une los TXT de descuentos rechazados y verifica los totales por archivo.' : section === 'users' ? 'Crea cuentas, cambia roles y administra los accesos del equipo.' : section === 'setup' ? 'Un archivo y una asignación para el lote compartido y el Excel descargable.'
     : section === 'waiting' ? 'La encargada aún no te asigna un lote. Cuando lo haga aparecerá aquí.'
@@ -247,7 +247,7 @@ export default function ControlPage() {
         {canHistory && batches.length > 0 && <button type="button" className={section === 'history' ? 'active' : ''} aria-current={section === 'history' ? 'page' : undefined} onClick={() => setSection('history')}><span className="nav-long">Bitácora por QNA</span><span className="nav-short">Bitácora</span></button>}
         {canUsers && <button type="button" className={section === 'users' ? 'active' : ''} aria-current={section === 'users' ? 'page' : undefined} onClick={() => { setSection('users'); loadUsers(); }}>Usuarios</button>}
         {canThirdParties && <button type="button" className={section === 'thirdParties' ? 'active' : ''} aria-current={section === 'thirdParties' ? 'page' : undefined} onClick={() => setSection('thirdParties')}>Terceros no institucionales</button>}
-        {canFiles && <button type="button" className={section === 'files' ? 'active' : ''} aria-current={section === 'files' ? 'page' : undefined} onClick={() => setSection('files')}>Ordenar archivos</button>}
+        {canFiles && <button type="button" className={section === 'files' ? 'active' : ''} aria-current={section === 'files' ? 'page' : undefined} onClick={() => setSection('files')}>Descuentos rechazados</button>}
       </nav>}
       <div className="header-right"><ThemeToggle theme={theme} onToggle={toggleTheme} />
         {session && account && <ProfileMenu account={account} isAdmin={canUsers}

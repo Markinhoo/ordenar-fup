@@ -10,7 +10,7 @@ test('Gerardo can open only file ordering, operators only their list',()=>{
 });
 test('area administrators never manage users; general administrator sees all sections',()=>{
  const admin={role:'administrador',permissions:['setup','list','history','files','users']};assert.equal(canAccess(admin,'users'),false);
- const general={role:'superadmin',isSuperAdmin:true};for(const s of ['setup','list','history','files','users'])assert.equal(canAccess(general,s),true);
+ const general={role:'superadmin',isSuperAdmin:true};for(const s of ['setup','list','history','files','thirdParties','users'])assert.equal(canAccess(general,s),true);
 });
 test('third-party reconciliation is independently assignable without batch or account access',()=>{
  const gerardo={role:'operador',permissions:['files','thirdParties']};

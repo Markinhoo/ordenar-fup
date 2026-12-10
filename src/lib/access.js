@@ -1,6 +1,6 @@
 export const sectionOptions = [
   ['setup', 'Preparar lote y Excel'], ['list', 'Listado y avance'],
-  ['history', 'Bitácora por QNA'], ['files', 'Ordenar archivos'], ['thirdParties', 'Terceros no institucionales'],
+  ['history', 'Bitácora por QNA'], ['files', 'Descuentos rechazados'], ['thirdParties', 'Terceros no institucionales'],
 ];
 export const roleLabels = { superadmin: 'Administrador general', administrador: 'Administrador de área', operador: 'Operador de área' };
 export function defaultPermissions(role) { return role === 'operador' ? ['list'] : sectionOptions.map(([id]) => id); }
